@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JhurgenX</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      background: #04070d;
+      color: #e6f7ff;
+      font-family: 'Rajdhani', sans-serif;
+      overflow-x: hidden;
+    }
+
+    #particles {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    .wrap {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .panel {
+      width: 100%;
+      max-width: 440px;
+      background: rgba(7, 14, 26, 0.88);
+      border: 1px solid rgba(0, 229, 255, 0.45);
+      border-radius: 16px;
+      padding: 28px 22px;
+      box-shadow: 0 0 28px rgba(0, 180, 255, 0.18), inset 0 0 18px rgba(0, 229, 255, 0.06);
+      backdrop-filter: blur(8px);
+    }
+
+    .brand {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 3px;
+      text-align: center;
+      color: #38f2ff;
+      text-shadow: 0 0 14px rgba(56, 242, 255, 0.55);
+      margin-bottom: 6px;
+    }
+
+    .sub {
+      text-align: center;
+      font-size: 14px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: #8ab8d0;
+      margin-bottom: 22px;
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      color: #7ae7ff;
+      margin-bottom: 6px;
+    }
+
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 210, 255, 0.35);
+      background: rgba(3, 9, 18, 0.92);
+      color: #ffffff;
+      font-family: 'Rajdhani', sans-serif;
+      font-size: 16px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    input:focus {
+      border-color: #38f2ff;
+      box-shadow: 0 0 12px rgba(56, 242, 255, 0.25);
+    }
+
+    button {
+      width: 100%;
+      margin-top: 6px;
+      padding: 13px 16px;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(90deg, #0099ff, #00e5ff);
+      color: #031018;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(0, 229, 255, 0.35);
+      transition: transform 0.15s, opacity 0.2s;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      border: 1px solid rgba(0, 229, 255, 0.25);
+      background: rgba(2, 8, 16, 0.85);
+      color: #b5e4f8;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      word-break: break-word;
+    }
+
+    .status.ok {
+      border-color: rgba(0, 255, 163, 0.55);
+      color: #5effc6;
+    }
+
+    .status.err {
+      border-color: rgba(255, 77, 109, 0.55);
+      color: #ff7a92;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="particles"></canvas>
+  <main class="wrap">
+    <section class="panel">
+      <div class="brand">JHURGENX</div>
+      <div class="sub">Key Validator</div>
+
+      <div class="field">
+        <label for="keyInput">Key</label>
+        <input id="keyInput" type="text" placeholder="JHURGENX-TEST-123" autocomplete="off" />
+      </div>
+
+      <div class="field">
+        <label for="hwidInput">HWID</label>
+        <input id="hwidInput" type="text" placeholder="PRUEBA123" autocomplete="off" />
+      </div>
+
+      <button id="checkBtn" type="button">VERIFICAR KEY</button>
+
+      <div id="statusBox" class="status">Listo para verificar.</div>
+    </section>
+  </main>
+
+  <script>
+    const API_URL = "https://jhurgenx.gamerjhurgen.workers.dev/api";
+
+    const canvas = document.getElementById("particles");
+    const ctx = canvas.getContext("2d");
+    let dots = [];
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      const count = Math.min(65, Math.floor((canvas.width * canvas.height) / 18000));
+      dots = Array.from({ length: count }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: (Math.random() - 0.5) * 0.55,
+        vy: (Math.random() - 0.5) * 0.55,
+        r: Math.random() * 2 + 1
+      }));
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < dots.length; i++) {
+        const a = dots[i];
+        a.x += a.vx;
+        a.y += a.vy;
+        if (a.x < 0 || a.x > canvas.width) a.vx *= -1;
+        if (a.y < 0 || a.y > canvas.height) a.vy *= -1;
+
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(56, 242, 255, 0.7)";
+        ctx.fill();
+
+        for (let j = i + 1; j < dots.length; j++) {
+          const b = dots[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 110) {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = `rgba(0, 195, 255, ${0.18 * (1 - dist / 110)})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+    draw();
+
+    const keyInput = document.getElementById("keyInput");
+    const hwidInput = document.getElementById("hwidInput");
+    const checkBtn = document.getElementById("checkBtn");
+    const statusBox = document.getElementById("statusBox");
+
+    function setStatus(text, type) {
+      statusBox.textContent = text;
+      statusBox.className = "status" + (type ? " " + type : "");
+    }
+
+    checkBtn.addEventListener("click", async () => {
+      const key = keyInput.value.trim();
+      const hwid = hwidInput.value.trim();
+
+      if (!key) {
+        setStatus("Ingresa una key.", "err");
+        return;
+      }
+
+      checkBtn.disabled = true;
+      setStatus("Verificando...", "");
+
+      try {
+        const params = new URLSearchParams({ key });
+        if (hwid) params.set("hwid", hwid);
+
+        const res = await fetch(`${API_URL}?${params.toString()}`);
+        const data = await res.json();
+
+        if (res.ok && data.valid) {
+          setStatus(`Valida: ${data.key}`, "ok");
+        } else {
+          setStatus(data.message || "Key invalida.", "err");
+        }
+      } catch (_) {
+        setStatus("Error de conexion con la API.", "err");
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
