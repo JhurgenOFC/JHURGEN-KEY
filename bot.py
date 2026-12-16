@@ -126,7 +126,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["raw_key"] = text
         context.user_data["flow"] = "awaiting_days"
         keyboard = [
-            [InlineKeyboardButton("5 días", callback_data="days_5"),
+            [InlineKeyboardButton("1 día", callback_data="days_1"),
+             InlineKeyboardButton("5 días", callback_data="days_5")],
+            [InlineKeyboardButton("7 días", callback_data="days_7"),
+             InlineKeyboardButton("15 días", callback_data="days_15")],
+            [InlineKeyboardButton("30 días", callback_data="days_30"),
              InlineKeyboardButton("15 minutos", callback_data="minutes_15")],
             [InlineKeyboardButton("Permanente", callback_data="days_perm")],
         ]
@@ -166,14 +170,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         raw_key = context.user_data.get("raw_key")
         days = context.user_data.get("days")
         minutes = context.user_data.get("minutes")
-        
         key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-        
         if minutes is not None:
             exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
             expires = exp_dt.isoformat()
             exp_display = f"{minutes} minutos"
-        elif days is None: # Permanente
+        elif days is None:
             expires = None
             exp_display = "Permanente"
         else:
@@ -182,10 +184,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         db_add(key_hash, expires, hwid)
         await update.message.reply_text(
-            f"✅ *Key creada*\n\n"
-            f"Key: `{raw_key}`\n"
-            f"Expira: {exp_display}\n"
-            f"HWID: `{hwid}`",
+            f"✅ *Key creada*\n\nKey: `{raw_key}`\nExpira: {exp_display}\nHWID: `{hwid}`",
             parse_mode="Markdown"
         )
         context.user_data.clear()
@@ -194,23 +193,16 @@ async def handle_duration_callback(update: Update, context: ContextTypes.DEFAULT
     query = update.callback_query
     await query.answer()
     data = query.data
-
     days = None
     minutes = None
-
     if data.startswith("days_"):
         val = data.replace("days_", "")
-        if val == "perm":
-            days = None
-        else:
-            days = int(val)
+        days = None if val == "perm" else int(val)
     elif data.startswith("minutes_"):
         minutes = int(data.replace("minutes_", ""))
-
     context.user_data["days"] = days
     context.user_data["minutes"] = minutes
     raw_key = context.user_data.get("raw_key")
-    
     if minutes is not None:
         exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
         exp_display = f"{minutes} minutos (hasta {exp_dt.strftime('%H:%M')})"
@@ -233,16 +225,14 @@ async def handle_hwid_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     query = update.callback_query
     await query.answer()
     data = query.data
-
     raw_key = context.user_data.get("raw_key")
     days = context.user_data.get("days")
     minutes = context.user_data.get("minutes")
     key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-
     if minutes is not None:
         exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
         expires = exp_dt.isoformat()
-        exp_display = f"{minutes} minutos (hasta {exp_dt.strftime('%H:%M')})"
+        exp_display = f"{minutes} minutos"
     elif days is None:
         expires = None
         exp_display = "Permanente"
@@ -253,14 +243,10 @@ async def handle_hwid_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if data == "hwid_free":
         db_add(key_hash, expires, None)
         await query.edit_message_text(
-            f"✅ *Key creada*\n\n"
-            f"Key: `{raw_key}`\n"
-            f"Expira: {exp_display}\n"
-            f"HWID: Libre",
+            f"✅ *Key creada*\n\nKey: `{raw_key}`\nExpira: {exp_display}\nHWID: Libre",
             parse_mode="Markdown"
         )
         context.user_data.clear()
-
     elif data == "hwid_bind":
         context.user_data["flow"] = "awaiting_hwid"
         await query.edit_message_text("🔗 Escribe el HWID a vincular:")
