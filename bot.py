@@ -1,8 +1,8 @@
 import os
-import json
 import hashlib
 import datetime
 import sqlite3
+import threading
 from flask import Flask, jsonify
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
@@ -56,6 +56,7 @@ def db_get(h):
     conn.close()
     return {"hash": row[0], "expires": row[1], "hwid": row[2]} if row else None
 
+# --- FLASK (CORRE EN HILO SECUNDARIO) ---
 app = Flask(__name__)
 
 @app.route("/keys")
@@ -66,6 +67,10 @@ def get_keys():
 def health():
     return "OK"
 
+def run_flask():
+    app.run(host="0.0.0.0", port=PORT, use_reloader=False)
+
+# --- BOT TELEGRAM (CORRE EN HILO PRINCIPAL) ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 *JhurgenX Key Manager*\n\n"
@@ -145,17 +150,21 @@ async def info_key(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="Markdown"
     )
 
-def run_bot():
+if __name__ == "__main__":
+    init_db()
+    
+    # 1. Iniciar Flask en hilo secundario
+    flask_thread = threading.Thread(target=run_flask, daemon=True)
+    flask_thread.start()
+    print("Flask iniciado en hilo secundario")
+    
+    # 2. Iniciar Bot de Telegram en hilo principal (OBLIGATORIO en Python 3.13)
+    print("Bot iniciando en hilo principal...")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("add", add_key))
     application.add_handler(CommandHandler("del", del_key))
     application.add_handler(CommandHandler("list", list_keys))
     application.add_handler(CommandHandler("info", info_key))
+    print("Bot polling iniciado")
     application.run_polling()
-
-if __name__ == "__main__":
-    init_db()
-    import threading
-    threading.Thread(target=run_bot, daemon=True).start()
-    app.run(host="0.0.0.0", port=PORT)
