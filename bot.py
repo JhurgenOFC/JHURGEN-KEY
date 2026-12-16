@@ -4,8 +4,8 @@ import datetime
 import sqlite3
 import threading
 from flask import Flask, jsonify
-from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 PORT = int(os.environ.get("PORT", 8080))
@@ -16,13 +16,7 @@ DB_PATH = "keys.db"
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS keys (
-            hash TEXT PRIMARY KEY,
-            expires TEXT,
-            hwid TEXT
-        )
-    """)
+    c.execute("""CREATE TABLE IF NOT EXISTS keys (hash TEXT PRIMARY KEY, expires TEXT, hwid TEXT)""")
     conn.commit()
     conn.close()
 
@@ -56,7 +50,7 @@ def db_get(h):
     conn.close()
     return {"hash": row[0], "expires": row[1], "hwid": row[2]} if row else None
 
-# --- FLASK (CORRE EN HILO SECUNDARIO) ---
+# --- FLASK ---
 app = Flask(__name__)
 
 @app.route("/keys")
@@ -70,101 +64,217 @@ def health():
 def run_flask():
     app.run(host="0.0.0.0", port=PORT, use_reloader=False)
 
-# --- BOT TELEGRAM (CORRE EN HILO PRINCIPAL) ---
+# --- BOT ---
+def is_admin(update: Update) -> bool:
+    return ADMIN_ID == 0 or update.effective_user.id == ADMIN_ID
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [InlineKeyboardButton("➕ Crear Key", callback_data="create")],
+        [InlineKeyboardButton("📋 Listar Keys", callback_data="list")],
+        [InlineKeyboardButton("🔍 Info de Key", callback_data="info")],
+        [InlineKeyboardButton("🗑️ Eliminar Key", callback_data="delete")],
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
     await update.message.reply_text(
-        "🤖 *JhurgenX Key Manager*\n\n"
-        "Comandos:\n"
-        "/add <key> <dias> [hwid] - Crear key\n"
-        "/del <key> - Eliminar key\n"
-        "/list - Ver keys\n"
-        "/info <key> - Detalles de key\n",
+        "🤖 *JhurgenX Key Manager*\n\nSelecciona una opción:",
+        reply_markup=reply_markup,
         parse_mode="Markdown"
     )
 
-async def add_key(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ No autorizado.")
-        return
-    if len(context.args) < 2:
-        await update.message.reply_text("Uso: /add <key> <dias> [hwid]")
-        return
-    raw_key = context.args[0].strip()
-    try:
-        days = int(context.args[1])
-    except ValueError:
-        await update.message.reply_text("Días inválidos.")
-        return
-    hwid = context.args[2].strip() if len(context.args) > 2 else None
-    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-    expires = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
-    db_add(key_hash, expires, hwid)
-    await update.message.reply_text(
-        f"✅ Key creada\nKey: `{raw_key}`\nExpira: {expires}\nHWID: {hwid or 'Libre'}",
-        parse_mode="Markdown"
-    )
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data
 
-async def del_key(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
+    if not is_admin(update):
+        await query.edit_message_text("⛔ No autorizado.")
+        return
+
+    if data == "create":
+        context.user_data["flow"] = "awaiting_key_name"
+        await query.edit_message_text("✏️ Escribe el nombre de la key (ej: VIP2026):")
+
+    elif data == "list":
+        keys = db_get_all()
+        if not keys:
+            await query.edit_message_text("📭 No hay keys registradas.")
+        else:
+            lines = ["📋 *Keys activas:*\n"]
+            for k in keys:
+                exp = k['expires'] if k['expires'] else "Permanente"
+                lines.append(f"• `{k['hash'][:12]}...`\n  Expira: {exp}\n  HWID: {k['hwid'] or 'Libre'}")
+            await query.edit_message_text("\n".join(lines), parse_mode="Markdown")
+
+    elif data == "info":
+        context.user_data["flow"] = "awaiting_info_key"
+        await query.edit_message_text("🔍 Escribe la key que quieres consultar:")
+
+    elif data == "delete":
+        context.user_data["flow"] = "awaiting_delete_key"
+        await query.edit_message_text("🗑️ Escribe la key que quieres eliminar:")
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
         await update.message.reply_text("⛔ No autorizado.")
         return
-    if len(context.args) < 1:
-        await update.message.reply_text("Uso: /del <key>")
-        return
-    raw_key = context.args[0].strip()
-    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-    if db_get(key_hash):
-        db_del(key_hash)
-        await update.message.reply_text(f"🗑️ Eliminada: `{raw_key}`", parse_mode="Markdown")
+
+    flow = context.user_data.get("flow")
+    text = update.message.text.strip()
+
+    if flow == "awaiting_key_name":
+        context.user_data["raw_key"] = text
+        context.user_data["flow"] = "awaiting_days"
+        keyboard = [
+            [InlineKeyboardButton("5 días", callback_data="days_5"),
+             InlineKeyboardButton("15 minutos", callback_data="minutes_15")],
+            [InlineKeyboardButton("Permanente", callback_data="days_perm")],
+        ]
+        await update.message.reply_text(
+            f"Key: `{text}`\n\n¿Duración?",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+            parse_mode="Markdown"
+        )
+
+    elif flow == "awaiting_info_key":
+        key_hash = hashlib.sha256(text.encode()).hexdigest()
+        data = db_get(key_hash)
+        if not data:
+            await update.message.reply_text("❌ Key no encontrada.")
+        else:
+            exp = data['expires'] if data['expires'] else "Permanente"
+            await update.message.reply_text(
+                f"🔍 *Info de la key*\n\n"
+                f"Hash: `{data['hash']}`\n"
+                f"Expira: {exp}\n"
+                f"HWID: {data['hwid'] or 'Libre'}",
+                parse_mode="Markdown"
+            )
+        context.user_data["flow"] = None
+
+    elif flow == "awaiting_delete_key":
+        key_hash = hashlib.sha256(text.encode()).hexdigest()
+        if db_get(key_hash):
+            db_del(key_hash)
+            await update.message.reply_text(f"🗑️ Eliminada: `{text}`", parse_mode="Markdown")
+        else:
+            await update.message.reply_text("❌ Key no encontrada.")
+        context.user_data["flow"] = None
+
+    elif flow == "awaiting_hwid":
+        hwid = text
+        raw_key = context.user_data.get("raw_key")
+        days = context.user_data.get("days")
+        minutes = context.user_data.get("minutes")
+        
+        key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+        
+        if minutes is not None:
+            exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
+            expires = exp_dt.isoformat()
+            exp_display = f"{minutes} minutos"
+        elif days is None: # Permanente
+            expires = None
+            exp_display = "Permanente"
+        else:
+            expires = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+            exp_display = f"{days} días"
+
+        db_add(key_hash, expires, hwid)
+        await update.message.reply_text(
+            f"✅ *Key creada*\n\n"
+            f"Key: `{raw_key}`\n"
+            f"Expira: {exp_display}\n"
+            f"HWID: `{hwid}`",
+            parse_mode="Markdown"
+        )
+        context.user_data.clear()
+
+async def handle_duration_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+
+    days = None
+    minutes = None
+
+    if data.startswith("days_"):
+        val = data.replace("days_", "")
+        if val == "perm":
+            days = None
+        else:
+            days = int(val)
+    elif data.startswith("minutes_"):
+        minutes = int(data.replace("minutes_", ""))
+
+    context.user_data["days"] = days
+    context.user_data["minutes"] = minutes
+    raw_key = context.user_data.get("raw_key")
+    
+    if minutes is not None:
+        exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
+        exp_display = f"{minutes} minutos (hasta {exp_dt.strftime('%H:%M')})"
+    elif days is None:
+        exp_display = "Permanente"
     else:
-        await update.message.reply_text("❌ No encontrada.")
+        exp_display = f"{days} días"
 
-async def list_keys(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ No autorizado.")
-        return
-    keys = db_get_all()
-    if not keys:
-        await update.message.reply_text("No hay keys.")
-        return
-    lines = ["📋 *Keys:*\n"]
-    for k in keys:
-        lines.append(f"• `{k['hash'][:10]}...` → {k['expires']} | HWID: {k['hwid'] or 'Libre'}")
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
-
-async def info_key(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ No autorizado.")
-        return
-    if len(context.args) < 1:
-        await update.message.reply_text("Uso: /info <key>")
-        return
-    raw_key = context.args[0].strip()
-    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
-    data = db_get(key_hash)
-    if not data:
-        await update.message.reply_text("❌ No encontrada.")
-        return
-    await update.message.reply_text(
-        f"🔍 Info\nHash: `{data['hash']}`\nExpira: {data['expires']}\nHWID: {data['hwid'] or 'Libre'}",
+    keyboard = [
+        [InlineKeyboardButton("✅ Sin HWID (libre)", callback_data="hwid_free")],
+        [InlineKeyboardButton("🔗 Vincular HWID", callback_data="hwid_bind")],
+    ]
+    await query.edit_message_text(
+        f"Key: `{raw_key}`\nDuración: {exp_display}\n\n¿Vincular a un HWID?",
+        reply_markup=InlineKeyboardMarkup(keyboard),
         parse_mode="Markdown"
     )
+
+async def handle_hwid_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+
+    raw_key = context.user_data.get("raw_key")
+    days = context.user_data.get("days")
+    minutes = context.user_data.get("minutes")
+    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+
+    if minutes is not None:
+        exp_dt = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
+        expires = exp_dt.isoformat()
+        exp_display = f"{minutes} minutos (hasta {exp_dt.strftime('%H:%M')})"
+    elif days is None:
+        expires = None
+        exp_display = "Permanente"
+    else:
+        expires = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+        exp_display = f"{days} días"
+
+    if data == "hwid_free":
+        db_add(key_hash, expires, None)
+        await query.edit_message_text(
+            f"✅ *Key creada*\n\n"
+            f"Key: `{raw_key}`\n"
+            f"Expira: {exp_display}\n"
+            f"HWID: Libre",
+            parse_mode="Markdown"
+        )
+        context.user_data.clear()
+
+    elif data == "hwid_bind":
+        context.user_data["flow"] = "awaiting_hwid"
+        await query.edit_message_text("🔗 Escribe el HWID a vincular:")
+
+def run_bot():
+    application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CallbackQueryHandler(handle_callback, pattern="^(create|list|info|delete)$"))
+    application.add_handler(CallbackQueryHandler(handle_duration_callback, pattern="^(days_|minutes_)"))
+    application.add_handler(CallbackQueryHandler(handle_hwid_callback, pattern="^hwid_"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    application.run_polling()
 
 if __name__ == "__main__":
     init_db()
-    
-    # 1. Iniciar Flask en hilo secundario
-    flask_thread = threading.Thread(target=run_flask, daemon=True)
-    flask_thread.start()
-    print("Flask iniciado en hilo secundario")
-    
-    # 2. Iniciar Bot de Telegram en hilo principal (OBLIGATORIO en Python 3.13)
-    print("Bot iniciando en hilo principal...")
-    application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("add", add_key))
-    application.add_handler(CommandHandler("del", del_key))
-    application.add_handler(CommandHandler("list", list_keys))
-    application.add_handler(CommandHandler("info", info_key))
-    print("Bot polling iniciado")
-    application.run_polling()
+    threading.Thread(target=run_flask, daemon=True).start()
+    run_bot()
